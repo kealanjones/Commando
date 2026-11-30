@@ -210,9 +210,13 @@ export default async function handler(req: Req, res: Res) {
     // than the platform cutting it off with nothing said.
     const client = new Anthropic({ apiKey, timeout: 270_000 });
 
-    const response = await client.messages.parse({
+    // Streamed: a read of several minutes with nothing coming back gets its
+    // connection dropped on the way; a stream keeps it alive.
+    const response = await client.messages.stream({
       model: MODEL,
-      max_tokens: 8000,
+      // Thinking counts against this. 8000 was enough for a short meeting and
+      // cut a long one off mid-answer, which then could not be parsed.
+      max_tokens: 32000,
       thinking: { type: 'adaptive' },
       // Medium rather than high: the task is tightly specified and heavily
       // grounded, and this has to finish inside the function's time limit.
@@ -227,9 +231,13 @@ export default async function handler(req: Req, res: Res) {
           content: `Meeting date: ${meetingDate}\n${body.label ? `Source: ${body.label}\n` : ''}${KIND_GUIDANCE[kind]}\n\n<record>\n${text}\n</record>`,
         },
       ],
-    });
+    }).finalMessage();
 
     if (response.stop_reason === 'refusal') { await fail('The model declined to process that text.', 422); return; }
+    if (response.stop_reason === 'max_tokens') {
+      await fail('That meeting has more in it than can be read in one go. Split it in two and read each half.', 422);
+      return;
+    }
 
     const parsed = response.parsed_output;
     if (!parsed) { await fail('The model did not return a usable result. Try again.', 502); return; }
@@ -298,6 +306,13 @@ export default async function handler(req: Req, res: Res) {
       await fail('That took too long to read. Try again, or split it in two and read each half.', 504);
       return;
     }
-    await fail('Reading it failed. The record was not read.', 502);
+    // An answer cut off at the length limit arrives as one that will not parse.
+    if (err.message?.startsWith('Failed to parse structured output')) {
+      await fail('That meeting has more in it than can be read in one go. Split it in two and read each half.', 422);
+      return;
+    }
+    // Say what went wrong, so a failure can be told apart from the next one.
+    const why = err.status ? `the model's service answered ${err.status}` : (err.message ?? 'no reason given').slice(0, 160);
+    await fail(`Reading it failed (${why}). The record was not read; your text is still here.`, 502);
   }
 }
