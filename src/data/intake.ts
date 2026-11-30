@@ -24,6 +24,18 @@ export interface ExtractResult {
   duplicates: number;
 }
 
+/**
+ * A proposal as the database holds it. Proposals pasted back from Claude
+ * carry extra fields of their own; sent as they are, the database refuses
+ * the whole write for naming a column it has not got.
+ */
+function itemColumns(i: IntakeItem) {
+  const { id, intake_id, owner_id, title, kind, context, stream_id, section_id,
+          do_now, due, waiting_on, evidence, confidence, duplicate_of, position } = i;
+  return { id, intake_id, owner_id, title, kind, context, stream_id, section_id,
+           do_now, due, waiting_on, evidence, confidence, duplicate_of, position };
+}
+
 export function useExtract() {
   const qc = useQueryClient();
   return useMutation({
@@ -125,13 +137,7 @@ export function useImportProposals() {
         if (intakeErr && missingColumn(intakeErr)) ({ error: intakeErr } = await supabase.from('intakes').insert(intakeRow));
         if (intakeErr) throw new Error(describeWriteError(intakeErr, 'save that'));
 
-        const { error: itemsErr } = await supabase.from('intake_items').insert(
-          items.map(({ id, intake_id, owner_id, title, kind, context, stream_id, section_id,
-                       do_now, due, waiting_on, evidence, confidence, duplicate_of, position }) => ({
-            id, intake_id, owner_id, title, kind, context, stream_id, section_id,
-            do_now, due, waiting_on, evidence, confidence, duplicate_of, position,
-          })),
-        );
+        const { error: itemsErr } = await supabase.from('intake_items').insert(items.map(itemColumns));
         if (itemsErr) throw new Error(describeWriteError(itemsErr, 'save those proposals'));
       }
 
@@ -214,8 +220,17 @@ export function useAcceptItems() {
 
         const { error: markErr } = await supabase
           .from('intake_items')
-          .upsert(items.map((i, n) => ({ ...i, status: 'accepted' as const, task_id: rows[n].id })));
-        if (markErr) throw new Error(describeWriteError(markErr, 'mark those as accepted'));
+          .upsert(items.map((i, n) => ({ ...itemColumns(i), status: 'accepted' as const, task_id: rows[n].id })));
+        // The items are in the register by now. Say so: reading this as
+        // "nothing happened" and accepting again would add them twice.
+        if (markErr) {
+          qc.setQueryData<Task[]>(keys.tasks, (old) => [...(old ?? []), ...rows]);
+          void qc.invalidateQueries({ queryKey: keys.tasks });
+          throw new Error(
+            `${rows.length === 1 ? 'The item was' : `All ${rows.length} items were`} added to the register, but the meeting could not be marked as done `
+            + `(${markErr.message}). Do not accept them again, or they will be added twice.`,
+          );
+        }
       }
 
       qc.setQueryData<Task[]>(keys.tasks, (old) => [...(old ?? []), ...rows]);
