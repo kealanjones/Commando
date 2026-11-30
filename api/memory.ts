@@ -151,7 +151,7 @@ async function call<T>(
   user: string,
   effort: 'low' | 'medium',
 ): Promise<T | 'refused' | null> {
-  const response = await client.beta.messages.parse({
+  const response = await client.beta.messages.stream({
     model: MODEL,
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
@@ -165,7 +165,7 @@ async function call<T>(
       { type: 'text', text: context, cache_control: { type: 'ephemeral' } },
     ],
     messages: [{ role: 'user', content: user }],
-  });
+  }).finalMessage();
   if (response.stop_reason === 'refusal') return 'refused';
   return (response.parsed_output as T | null) ?? null;
 }
