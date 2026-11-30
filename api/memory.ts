@@ -21,7 +21,8 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import * as z from 'zod/v4';
 
-export const config = { runtime: 'nodejs', maxDuration: 60 };
+// Long meetings take minutes to file; at 60 the platform cut them off.
+export const config = { runtime: 'nodejs', maxDuration: 300 };
 
 const MODEL = 'claude-opus-5-5';
 /** Asking reads the whole memory; this keeps a very large one in bounds. */
@@ -124,7 +125,7 @@ export default async function handler(req: Req, res: Res) {
   const { data: user, error: authErr } = await db.auth.getUser();
   if (authErr || !user.user) { res.status(401).json({ error: 'Not signed in.' }); return; }
   const owner = user.user.id;
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, timeout: 270_000 });
 
   try {
     if (action === 'absorb') await absorb(db, client, owner, body.intake_id, res);
@@ -135,6 +136,7 @@ export default async function handler(req: Req, res: Res) {
     console.error(`memory ${action} failed`, e);
     if (e instanceof Anthropic.AuthenticationError) { res.status(502).json({ error: 'The Anthropic API key was rejected. Check it in Vercel.' }); return; }
     if (e instanceof Anthropic.RateLimitError) { res.status(429).json({ error: 'Rate limited by the Anthropic API. Try again shortly.' }); return; }
+    if (e instanceof Anthropic.APIConnectionTimeoutError) { res.status(504).json({ error: 'The memory took too long. Try again.' }); return; }
     if (e instanceof Anthropic.APIError) { res.status(502).json({ error: `The memory could not be updated (${e.status ?? 'error'}). Try again.` }); return; }
     res.status(500).json({ error: 'The memory could not be updated. Try again.' });
   }

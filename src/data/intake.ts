@@ -52,6 +52,10 @@ export function useExtract() {
       const payload = (await res.json().catch(() => null)) as (ExtractResult & { error?: string }) | null;
 
       if (!res.ok) {
+        // A 504 with no message is the platform stopping the read for time.
+        if (!payload?.error && res.status === 504) {
+          throw new Error('That took longer to read than the server allows. Your text is still here: try again, or split it in two.');
+        }
         throw new Error(payload?.error ?? `Reading it failed (${res.status}).`);
       }
       if (!payload) throw new Error('The server sent back nothing readable.');
