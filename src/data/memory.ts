@@ -48,7 +48,13 @@ async function memoryApi<T>(body: Record<string, unknown>): Promise<T> {
     throw failure('Could not reach the server. Check your connection and try again.', 0);
   }
   const payload = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!res.ok) throw failure(payload?.error ?? `The memory did not respond (${res.status}).`, res.status);
+  if (!res.ok) {
+    const timedOut = !payload?.error && res.status === 504;
+    throw failure(
+      timedOut ? 'The memory took longer than the server allows. Try again.' : payload?.error ?? `The memory did not respond (${res.status}).`,
+      res.status,
+    );
+  }
   if (!payload) throw new Error('The server sent back nothing readable.');
   return payload;
 }

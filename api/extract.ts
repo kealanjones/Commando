@@ -26,8 +26,9 @@ import * as z from 'zod/v4';
 
 export const config = {
   runtime: 'nodejs',
-  // Reading a long transcript takes longer than the default allows.
-  maxDuration: 60,
+  // Reading a long transcript takes minutes, not seconds. At 60 the
+  // platform cut long meetings off mid-read and the app saw a bare 504.
+  maxDuration: 300,
 };
 
 const MODEL = 'claude-opus-5';
@@ -204,7 +205,10 @@ export default async function handler(req: Req, res: Res) {
   };
 
   try {
-    const client = new Anthropic({ apiKey });
+    // Stopped a little short of the function's own limit, so a read that
+    // runs long ends with a reason and the intake marked failed, rather
+    // than the platform cutting it off with nothing said.
+    const client = new Anthropic({ apiKey, timeout: 270_000 });
 
     const response = await client.messages.parse({
       model: MODEL,
@@ -290,6 +294,10 @@ export default async function handler(req: Req, res: Res) {
     console.error('extraction failed', err);
     if (err.status === 401) { await fail('The Anthropic API key was rejected. Check it in Vercel.', 502); return; }
     if (err.status === 429) { await fail('Rate limited by the Anthropic API. Try again shortly.', 429); return; }
+    if (e instanceof Anthropic.APIConnectionTimeoutError) {
+      await fail('That took too long to read. Try again, or split it in two and read each half.', 504);
+      return;
+    }
     await fail('Reading it failed. The record was not read.', 502);
   }
 }

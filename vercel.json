@@ -69,7 +69,10 @@
   ],
   "functions": {
     "api/extract.ts": {
-      "maxDuration": 60
+      "maxDuration": 300
+    },
+    "api/memory.ts": {
+      "maxDuration": 300
     }
   }
 }
